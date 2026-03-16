@@ -1,0 +1,59 @@
+{
+  "apiVersion": "2016-11-01",
+  "flows": [
+    {
+      "name": "EmailMatchingFlow",
+      "id": "/providers/Microsoft.ProcessSimple/environments/@{environment}/flows/EmailMatchingFlow",
+      "type": "Microsoft.ProcessSimple/environments/flows",
+      "properties": {
+        "apiId": "/providers/Microsoft.PowerApps/apis/shared_logicflows",
+        "displayName": "Email Matching - Link to Record",
+        "description": "Triggered from a Model-Driven App record. Searches for emails matching the record subject, presents a selection via Teams Adaptive Card, then links the chosen email to the record via the Regarding field.",
+        "environment": {
+          "name": "@{environment}",
+          "type": "Microsoft.ProcessSimple/environments",
+          "id": "/providers/Microsoft.ProcessSimple/environments/@{environment}"
+        },
+        "definition": {
+          "$schema": "https://schema.management.azure.com/providers/Microsoft.Logic/schemas/2016-06-01/workflowdefinition.json#",
+          "contentVersion": "1.0.0.0"
+        },
+        "creator": {
+          "objectId": "",
+          "userId": "",
+          "userType": "ActiveDirectory",
+          "tenantId": "",
+          "puid": "",
+          "username": ""
+        },
+        "flowTriggerUri": "",
+        "installationStatus": "Installed",
+        "provisioningMethod": "FromDefinition",
+        "flowFailureAlertSubscribed": true,
+        "referencedResources": []
+      }
+    }
+  ],
+  "connections": {
+    "shared_commondataserviceforapps": {
+      "id": "/providers/Microsoft.PowerApps/apis/shared_commondataserviceforapps",
+      "name": "shared_commondataserviceforapps",
+      "type": "Microsoft.PowerApps/apis",
+      "properties": {
+        "displayName": "Microsoft Dataverse",
+        "iconUri": "https://connectoricons-prod.azureedge.net/releases/v1.0.1549/1.0.1549.2680/commondataserviceforapps/icon.png",
+        "connectionParameterSets": {}
+      }
+    },
+    "shared_teams": {
+      "id": "/providers/Microsoft.PowerApps/apis/shared_teams",
+      "name": "shared_teams",
+      "type": "Microsoft.PowerApps/apis",
+      "properties": {
+        "displayName": "Microsoft Teams",
+        "iconUri": "https://connectoricons-prod.azureedge.net/releases/v1.0.1549/1.0.1549.2680/teams/icon.png",
+        "connectionParameterSets": {}
+      }
+    }
+  }
+}

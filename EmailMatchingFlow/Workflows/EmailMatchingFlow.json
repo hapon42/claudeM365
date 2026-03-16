@@ -1,0 +1,385 @@
+{
+  "properties": {
+    "connectionReferences": {
+      "shared_commondataserviceforapps": {
+        "runtimeSource": "embedded",
+        "connection": {},
+        "api": {
+          "name": "shared_commondataserviceforapps"
+        }
+      },
+      "shared_teams": {
+        "runtimeSource": "embedded",
+        "connection": {},
+        "api": {
+          "name": "shared_teams"
+        }
+      }
+    },
+    "definition": {
+      "$schema": "https://schema.management.azure.com/providers/Microsoft.Logic/schemas/2016-06-01/workflowdefinition.json#",
+      "contentVersion": "1.0.0.0",
+      "parameters": {
+        "$connections": {
+          "defaultValue": {},
+          "type": "Object"
+        },
+        "$authentication": {
+          "defaultValue": {},
+          "type": "SecureObject"
+        }
+      },
+      "triggers": {
+        "When_a_record_is_selected": {
+          "type": "OpenApiConnectionWebhook",
+          "inputs": {
+            "host": {
+              "apiId": "/providers/Microsoft.PowerApps/apis/shared_commondataserviceforapps",
+              "connectionName": "shared_commondataserviceforapps",
+              "operationId": "SubscribeWebhookTrigger"
+            },
+            "parameters": {
+              "subscriptionRequest/message": 4,
+              "subscriptionRequest/entityname": "account",
+              "subscriptionRequest/scope": 4,
+              "subscriptionRequest/filteringattributes": "accountid"
+            },
+            "authentication": "@parameters('$authentication')"
+          },
+          "metadata": {
+            "operationMetadataId": "trigger-when-record-selected"
+          }
+        }
+      },
+      "actions": {
+        "Get_Record_Details": {
+          "runAfter": {},
+          "metadata": {
+            "operationMetadataId": "get-record-details"
+          },
+          "type": "OpenApiConnection",
+          "inputs": {
+            "host": {
+              "apiId": "/providers/Microsoft.PowerApps/apis/shared_commondataserviceforapps",
+              "connectionName": "shared_commondataserviceforapps",
+              "operationId": "GetItem"
+            },
+            "parameters": {
+              "entityName": "accounts",
+              "recordId": "@triggerOutputs()?['body/ItemId']"
+            },
+            "authentication": "@parameters('$authentication')"
+          }
+        },
+        "Set_Subject_Filter": {
+          "runAfter": {
+            "Get_Record_Details": ["Succeeded"]
+          },
+          "metadata": {
+            "operationMetadataId": "set-subject-filter"
+          },
+          "type": "InitializeVariable",
+          "inputs": {
+            "variables": [
+              {
+                "name": "SubjectFilter",
+                "type": "string",
+                "value": "@outputs('Get_Record_Details')?['body/name']"
+              }
+            ]
+          }
+        },
+        "Initialize_EmailChoices": {
+          "runAfter": {
+            "Set_Subject_Filter": ["Succeeded"]
+          },
+          "metadata": {
+            "operationMetadataId": "init-email-choices"
+          },
+          "type": "InitializeVariable",
+          "inputs": {
+            "variables": [
+              {
+                "name": "EmailChoices",
+                "type": "array",
+                "value": []
+              }
+            ]
+          }
+        },
+        "Initialize_EmailMap": {
+          "runAfter": {
+            "Initialize_EmailChoices": ["Succeeded"]
+          },
+          "metadata": {
+            "operationMetadataId": "init-email-map"
+          },
+          "type": "InitializeVariable",
+          "inputs": {
+            "variables": [
+              {
+                "name": "EmailMap",
+                "type": "object",
+                "value": {}
+              }
+            ]
+          }
+        },
+        "Query_Matching_Emails": {
+          "runAfter": {
+            "Initialize_EmailMap": ["Succeeded"]
+          },
+          "metadata": {
+            "operationMetadataId": "query-matching-emails"
+          },
+          "type": "OpenApiConnection",
+          "inputs": {
+            "host": {
+              "apiId": "/providers/Microsoft.PowerApps/apis/shared_commondataserviceforapps",
+              "connectionName": "shared_commondataserviceforapps",
+              "operationId": "ListRecords"
+            },
+            "parameters": {
+              "entityName": "emails",
+              "$filter": "contains(subject, '@{variables('SubjectFilter')}')",
+              "$orderby": "createdon desc",
+              "$top": 20,
+              "$select": "activityid,subject,createdon,description,regardingobjectid"
+            },
+            "authentication": "@parameters('$authentication')"
+          }
+        },
+        "Check_Emails_Found": {
+          "runAfter": {
+            "Query_Matching_Emails": ["Succeeded"]
+          },
+          "metadata": {
+            "operationMetadataId": "check-emails-found"
+          },
+          "type": "If",
+          "expression": {
+            "greater": [
+              "@length(outputs('Query_Matching_Emails')?['body/value'])",
+              0
+            ]
+          },
+          "actions": {
+            "Build_Email_Choice_List": {
+              "runAfter": {},
+              "metadata": {
+                "operationMetadataId": "build-email-choice-list"
+              },
+              "type": "Foreach",
+              "foreach": "@outputs('Query_Matching_Emails')?['body/value']",
+              "actions": {
+                "Append_to_EmailChoices": {
+                  "runAfter": {},
+                  "metadata": {
+                    "operationMetadataId": "append-email-choice"
+                  },
+                  "type": "AppendToArrayVariable",
+                  "inputs": {
+                    "name": "EmailChoices",
+                    "value": {
+                      "title": "@{items('Build_Email_Choice_List')?['subject']} | @{formatDateTime(items('Build_Email_Choice_List')?['createdon'], 'MMM dd yyyy')}",
+                      "value": "@{items('Build_Email_Choice_List')?['activityid']}"
+                    }
+                  }
+                }
+              }
+            },
+            "Post_Adaptive_Card_and_Wait": {
+              "runAfter": {
+                "Build_Email_Choice_List": ["Succeeded"]
+              },
+              "metadata": {
+                "operationMetadataId": "post-adaptive-card"
+              },
+              "type": "OpenApiConnectionWebhook",
+              "inputs": {
+                "host": {
+                  "apiId": "/providers/Microsoft.PowerApps/apis/shared_teams",
+                  "connectionName": "shared_teams",
+                  "operationId": "SubscribeUserMessageWebhook"
+                },
+                "parameters": {
+                  "body/recipient": "@workflow()?['tags/createdBy']",
+                  "body/messageBody": {
+                    "type": "AdaptiveCard",
+                    "$schema": "http://adaptivecards.io/schemas/adaptive-card.json",
+                    "version": "1.3",
+                    "body": [
+                      {
+                        "type": "TextBlock",
+                        "text": "Link Email to Record",
+                        "weight": "Bolder",
+                        "size": "Large",
+                        "color": "Accent"
+                      },
+                      {
+                        "type": "TextBlock",
+                        "text": "Record: @{outputs('Get_Record_Details')?['body/name']}",
+                        "weight": "Bolder",
+                        "wrap": true
+                      },
+                      {
+                        "type": "TextBlock",
+                        "text": "Matching emails found: @{length(outputs('Query_Matching_Emails')?['body/value'])}",
+                        "spacing": "None",
+                        "isSubtle": true
+                      },
+                      {
+                        "type": "TextBlock",
+                        "text": "Select an email to link as 'Regarding' to this record:",
+                        "wrap": true,
+                        "spacing": "Medium"
+                      },
+                      {
+                        "type": "Input.ChoiceSet",
+                        "id": "selectedEmailId",
+                        "style": "compact",
+                        "isRequired": true,
+                        "placeholder": "-- Select an email --",
+                        "choices": "@variables('EmailChoices')"
+                      }
+                    ],
+                    "actions": [
+                      {
+                        "type": "Action.Submit",
+                        "title": "Link Email to Record",
+                        "style": "positive",
+                        "data": {
+                          "action": "linkEmail"
+                        }
+                      },
+                      {
+                        "type": "Action.Submit",
+                        "title": "Cancel",
+                        "data": {
+                          "action": "cancel"
+                        }
+                      }
+                    ]
+                  },
+                  "body/updateMessage": "Email has been successfully linked to the record.",
+                  "body/recipient/to": "@workflow()?['tags/createdBy']"
+                },
+                "authentication": "@parameters('$authentication')"
+              }
+            },
+            "Check_User_Action": {
+              "runAfter": {
+                "Post_Adaptive_Card_and_Wait": ["Succeeded"]
+              },
+              "metadata": {
+                "operationMetadataId": "check-user-action"
+              },
+              "type": "If",
+              "expression": {
+                "equals": [
+                  "@outputs('Post_Adaptive_Card_and_Wait')?['body/data/action']",
+                  "linkEmail"
+                ]
+              },
+              "actions": {
+                "Update_Email_Regarding": {
+                  "runAfter": {},
+                  "metadata": {
+                    "operationMetadataId": "update-email-regarding"
+                  },
+                  "type": "OpenApiConnection",
+                  "inputs": {
+                    "host": {
+                      "apiId": "/providers/Microsoft.PowerApps/apis/shared_commondataserviceforapps",
+                      "connectionName": "shared_commondataserviceforapps",
+                      "operationId": "UpdateRecord"
+                    },
+                    "parameters": {
+                      "entityName": "emails",
+                      "recordId": "@outputs('Post_Adaptive_Card_and_Wait')?['body/data/selectedEmailId']",
+                      "item/regardingobjectid_account@odata.bind": "/accounts/@{triggerOutputs()?['body/ItemId']}"
+                    },
+                    "authentication": "@parameters('$authentication')"
+                  }
+                },
+                "Confirm_Link_Success": {
+                  "runAfter": {
+                    "Update_Email_Regarding": ["Succeeded"]
+                  },
+                  "metadata": {
+                    "operationMetadataId": "confirm-link-success"
+                  },
+                  "type": "OpenApiConnection",
+                  "inputs": {
+                    "host": {
+                      "apiId": "/providers/Microsoft.PowerApps/apis/shared_teams",
+                      "connectionName": "shared_teams",
+                      "operationId": "PostMessageToConversation"
+                    },
+                    "parameters": {
+                      "poster": "Flow bot",
+                      "location": "Chat with Flow bot",
+                      "body/recipient": "@workflow()?['tags/createdBy']",
+                      "body/messageBody": "<p>✅ <b>Email successfully linked!</b><br/>The selected email has been linked to record: <b>@{outputs('Get_Record_Details')?['body/name']}</b></p>"
+                    },
+                    "authentication": "@parameters('$authentication')"
+                  }
+                }
+              },
+              "else": {
+                "actions": {
+                  "Notify_Cancelled": {
+                    "runAfter": {},
+                    "metadata": {
+                      "operationMetadataId": "notify-cancelled"
+                    },
+                    "type": "OpenApiConnection",
+                    "inputs": {
+                      "host": {
+                        "apiId": "/providers/Microsoft.PowerApps/apis/shared_teams",
+                        "connectionName": "shared_teams",
+                        "operationId": "PostMessageToConversation"
+                      },
+                      "parameters": {
+                        "poster": "Flow bot",
+                        "location": "Chat with Flow bot",
+                        "body/recipient": "@workflow()?['tags/createdBy']",
+                        "body/messageBody": "<p>ℹ️ Email linking was cancelled. No changes were made.</p>"
+                      },
+                      "authentication": "@parameters('$authentication')"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "else": {
+            "actions": {
+              "Notify_No_Emails_Found": {
+                "runAfter": {},
+                "metadata": {
+                  "operationMetadataId": "notify-no-emails"
+                },
+                "type": "OpenApiConnection",
+                "inputs": {
+                  "host": {
+                    "apiId": "/providers/Microsoft.PowerApps/apis/shared_teams",
+                    "connectionName": "shared_teams",
+                    "operationId": "PostMessageToConversation"
+                  },
+                  "parameters": {
+                    "poster": "Flow bot",
+                    "location": "Chat with Flow bot",
+                    "body/recipient": "@workflow()?['tags/createdBy']",
+                    "body/messageBody": "<p>⚠️ <b>No matching emails found</b><br/>No emails were found with a subject matching: <b>@{variables('SubjectFilter')}</b></p>"
+                  },
+                  "authentication": "@parameters('$authentication')"
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}
