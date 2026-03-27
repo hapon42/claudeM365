@@ -23,27 +23,24 @@
         }
       },
       "triggers": {
-        "manual": {
-          "type": "Request",
-          "kind": "Http",
+        "When_a_row_is_modified": {
+          "type": "OpenApiConnectionWebhook",
           "inputs": {
-            "schema": {
-              "type": "object",
-              "properties": {
-                "recordId": {
-                  "type": "string",
-                  "description": "GUID of the saved record (no braces)"
-                },
-                "entityName": {
-                  "type": "string",
-                  "description": "Logical name of the Dataverse table, e.g. account"
-                }
-              },
-              "required": ["recordId", "entityName"]
-            }
+            "host": {
+              "apiId": "/providers/Microsoft.PowerApps/apis/shared_commondataserviceforapps",
+              "connectionName": "shared_commondataserviceforapps",
+              "operationId": "SubscribeWebhookTrigger"
+            },
+            "parameters": {
+              "subscriptionRequest/message": 3,
+              "subscriptionRequest/entityname": "fa_testdatavisibility",
+              "subscriptionRequest/scope": 4,
+              "subscriptionRequest/filteringattributes": "fa_testdatavisibilityid"
+            },
+            "authentication": "@parameters('$authentication')"
           },
           "metadata": {
-            "operationMetadataId": "http-trigger-on-save"
+            "operationMetadataId": "trigger-when-row-modified"
           }
         }
       },
@@ -68,23 +65,43 @@
                   "operationId": "GetItem"
                 },
                 "parameters": {
-                  "entityName": "@{concat(triggerBody()?['entityName'], 's')}",
-                  "recordId": "@triggerBody()?['recordId']"
+                  "entityName": "fa_testdatavisibilities",
+                  "recordId": "@triggerOutputs()?['body/fa_testdatavisibilityid']"
                 },
                 "authentication": "@parameters('$authentication')"
               }
             },
-            "Compose_Success_Message": {
+            "YOUR_BUSINESS_LOGIC_HERE": {
               "runAfter": {
                 "Get_Saved_Record": ["Succeeded"]
               },
               "metadata": {
-                "operationMetadataId": "compose-success-message"
+                "operationMetadataId": "business-logic-placeholder"
               },
               "type": "Compose",
+              "inputs": "Replace this action with your actual business logic (send email, validate data, update related records, etc.)"
+            },
+            "Write_Success_Status": {
+              "runAfter": {
+                "YOUR_BUSINESS_LOGIC_HERE": ["Succeeded"]
+              },
+              "metadata": {
+                "operationMetadataId": "write-success-status"
+              },
+              "type": "OpenApiConnection",
               "inputs": {
-                "status": "success",
-                "message": "Record saved successfully."
+                "host": {
+                  "apiId": "/providers/Microsoft.PowerApps/apis/shared_commondataserviceforapps",
+                  "connectionName": "shared_commondataserviceforapps",
+                  "operationId": "UpdateRecord"
+                },
+                "parameters": {
+                  "entityName": "fa_testdatavisibilities",
+                  "recordId": "@triggerOutputs()?['body/fa_testdatavisibilityid']",
+                  "item/cr_notification_status": "success",
+                  "item/cr_notification_message": "Record saved and processed successfully."
+                },
+                "authentication": "@parameters('$authentication')"
               }
             }
           }
@@ -98,65 +115,25 @@
             "operationMetadataId": "catch-error-scope"
           },
           "actions": {
-            "Compose_Error_Message": {
+            "Write_Error_Status": {
               "runAfter": {},
               "metadata": {
-                "operationMetadataId": "compose-error-message"
+                "operationMetadataId": "write-error-status"
               },
-              "type": "Compose",
+              "type": "OpenApiConnection",
               "inputs": {
-                "status": "error",
-                "message": "An error occurred while processing the record. Please contact your administrator."
-              }
-            }
-          }
-        },
-        "Check_Outcome": {
-          "runAfter": {
-            "Try_Process_Scope": ["Succeeded", "Failed", "TimedOut"],
-            "Catch_Error_Scope": ["Succeeded", "Skipped"]
-          },
-          "type": "If",
-          "metadata": {
-            "operationMetadataId": "check-outcome"
-          },
-          "expression": {
-            "equals": [
-              "@result('Try_Process_Scope')[0]['status']",
-              "Succeeded"
-            ]
-          },
-          "actions": {
-            "Return_Success_Response": {
-              "runAfter": {},
-              "metadata": {
-                "operationMetadataId": "return-success-response"
-              },
-              "type": "Response",
-              "inputs": {
-                "statusCode": 200,
-                "headers": {
-                  "Content-Type": "application/json"
+                "host": {
+                  "apiId": "/providers/Microsoft.PowerApps/apis/shared_commondataserviceforapps",
+                  "connectionName": "shared_commondataserviceforapps",
+                  "operationId": "UpdateRecord"
                 },
-                "body": "@outputs('Compose_Success_Message')"
-              }
-            }
-          },
-          "else": {
-            "actions": {
-              "Return_Error_Response": {
-                "runAfter": {},
-                "metadata": {
-                  "operationMetadataId": "return-error-response"
+                "parameters": {
+                  "entityName": "fa_testdatavisibilities",
+                  "recordId": "@triggerOutputs()?['body/fa_testdatavisibilityid']",
+                  "item/cr_notification_status": "error",
+                  "item/cr_notification_message": "An error occurred while processing the record. Please contact your administrator."
                 },
-                "type": "Response",
-                "inputs": {
-                  "statusCode": 500,
-                  "headers": {
-                    "Content-Type": "application/json"
-                  },
-                  "body": "@outputs('Compose_Error_Message')"
-                }
+                "authentication": "@parameters('$authentication')"
               }
             }
           }

@@ -2,23 +2,38 @@
  * FormNotificationScript.js
  * Model-Driven App Form Script — Toast Notification on Record Save
  *
+ * HOW IT WORKS:
+ *  1. OnSave fires → starts polling the saved record via Xrm.WebApi.
+ *  2. The Power Automate flow (Dataverse trigger) runs in the background and
+ *     writes its result into two fields on the record:
+ *       cr_notification_status  — "success" or "error"
+ *       cr_notification_message — human-readable message
+ *  3. Once the script detects a non-empty status, it shows the toast and
+ *     clears both fields so the next save starts fresh.
+ *
  * SETUP:
- *  1. Upload this file as a JavaScript Web Resource (e.g. new_FormNotificationScript).
- *  2. Add it to your form's Form Libraries.
- *  3. Add an OnSave event handler pointing to:  ToastNotification.onSave
- *  4. Set FLOW_TRIGGER_URL below to your Power Automate HTTP trigger URL.
+ *  1. Add columns cr_notification_status and cr_notification_message
+ *     (single-line text) to your Dataverse table.
+ *  2. Update STATUS_FIELD and MESSAGE_FIELD below to match the actual
+ *     schema names of those columns.
+ *  3. Upload this file as a JavaScript Web Resource.
+ *  4. Add it to the form's Libraries and register OnSave → ToastNotification.onSave
+ *     with "Pass execution context as first parameter" checked.
+ *  5. In Power Automate, use a "When a row is modified" (Dataverse) trigger
+ *     and write "success"/"error" into cr_notification_status at the end.
  *
  * TOAST COLORS:
- *  Green (#107C10) = Flow completed successfully
- *  Red   (#A4262C) = Flow returned an error or HTTP call failed
+ *  Green (#107C10) = flow wrote "success"
+ *  Red   (#A4262C) = flow wrote "error"
  */
 
 "use strict";
 
 // ---------------------------------------------------------------------------
-// CONFIGURATION — update this URL after importing the SaveNotificationFlow
+// CONFIGURATION — update schema names to match your Dataverse columns
 // ---------------------------------------------------------------------------
-var FLOW_TRIGGER_URL = "YOUR_POWER_AUTOMATE_HTTP_TRIGGER_URL_HERE";
+var STATUS_FIELD  = "cr_notification_status";   // "success" | "error" | null
+var MESSAGE_FIELD = "cr_notification_message";  // Display text for the toast
 
 // ---------------------------------------------------------------------------
 // ToastNotification namespace
@@ -32,6 +47,9 @@ var ToastNotification = (function () {
     var Z_INDEX       = 2147483647;           // Sit on top of MDA chrome
     var DURATION_MS   = 6000;                 // Auto-dismiss after 6 s
     var SLIDE_MS      = 300;                  // Slide-in / slide-out animation
+
+    var POLL_INTERVAL = 1500;                 // Check every 1.5 s
+    var POLL_MAX      = 20;                   // Give up after 30 s (20 × 1.5 s)
 
     var STYLES = {
         success: {
@@ -96,7 +114,6 @@ var ToastNotification = (function () {
         toast.setAttribute("role", "alert");
         toast.setAttribute("aria-live", "assertive");
 
-        // Inline styles keep this self-contained (no external CSS file needed)
         toast.style.cssText = [
             "position:fixed",
             "top:72px",                       // Below MDA top nav bar
@@ -132,7 +149,7 @@ var ToastNotification = (function () {
 
         // Close button
         var close = document.createElement("button");
-        close.innerHTML = "&#10005;";         // ✕
+        close.innerHTML = "&#10005;";
         close.setAttribute("aria-label", "Dismiss notification");
         close.style.cssText = [
             "background:transparent",
@@ -154,86 +171,84 @@ var ToastNotification = (function () {
         toast.appendChild(text);
         toast.appendChild(close);
 
-        // Click anywhere on toast also dismisses it
         toast.addEventListener("click", function () { _dismiss(toast); });
-
         document.body.appendChild(toast);
 
-        // Auto-dismiss
         var timer = setTimeout(function () { _dismiss(toast); }, DURATION_MS);
-
-        // Pause auto-dismiss while hovering
         toast.addEventListener("mouseenter", function () { clearTimeout(timer); });
         toast.addEventListener("mouseleave", function () {
             timer = setTimeout(function () { _dismiss(toast); }, DURATION_MS);
         });
     }
 
-    // ---- Flow caller -------------------------------------------------------
+    // ---- Polling logic -----------------------------------------------------
 
     /**
-     * callFlow(recordId, entityName)
-     * POSTs to the Power Automate HTTP trigger and shows the appropriate toast.
+     * _clearStatusFields — nulls out both notification fields on the record
+     * so the next save starts with a clean slate.
      */
-    function callFlow(recordId, entityName) {
-        if (!FLOW_TRIGGER_URL || FLOW_TRIGGER_URL.indexOf("YOUR_POWER_AUTOMATE") !== -1) {
-            console.error("[ToastNotification] FLOW_TRIGGER_URL is not configured. " +
-                          "Open the web resource and replace the placeholder URL.");
-            showToast("Flow URL is not configured. Contact your administrator.", "error");
+    function _clearStatusFields(entityName, recordId) {
+        var patch = {};
+        patch[STATUS_FIELD]  = null;
+        patch[MESSAGE_FIELD] = null;
+        Xrm.WebApi.updateRecord(entityName, recordId, patch)
+            .catch(function (err) {
+                console.warn("[ToastNotification] Could not clear status fields:", err);
+            });
+    }
+
+    /**
+     * _poll — repeatedly reads the record until the flow writes a status,
+     * then shows the toast and clears the fields.
+     *
+     * @param {string} entityName
+     * @param {string} recordId
+     * @param {number} attempt   - current attempt count (starts at 0)
+     */
+    function _poll(entityName, recordId, attempt) {
+        if (attempt >= POLL_MAX) {
+            console.warn("[ToastNotification] Polling timed out after " +
+                         POLL_MAX + " attempts — flow may still be running.");
             return;
         }
 
-        console.log("[ToastNotification] Calling flow. recordId=" + recordId +
-                    " entityName=" + entityName);
+        var selectFields = "?$select=" + STATUS_FIELD + "," + MESSAGE_FIELD;
 
-        var payload = JSON.stringify({
-            recordId   : recordId,
-            entityName : entityName
-        });
+        Xrm.WebApi.retrieveRecord(entityName, recordId, selectFields)
+            .then(function (result) {
+                var status  = result[STATUS_FIELD];
+                var message = result[MESSAGE_FIELD];
 
-        fetch(FLOW_TRIGGER_URL, {
-            method  : "POST",
-            headers : { "Content-Type": "application/json" },
-            body    : payload
-        })
-        .then(function (response) {
-            console.log("[ToastNotification] Flow responded with HTTP " + response.status);
-            // Power Automate HTTP triggers return 202 Accepted for async,
-            // or 200 OK with a body when using Request/Response action.
-            if (!response.ok) {
-                return response.text().then(function (body) {
-                    throw new Error("HTTP " + response.status + (body ? ": " + body : ""));
-                });
-            }
-            // Try to parse JSON body for a custom message from the flow
-            return response.text().then(function (body) {
-                console.log("[ToastNotification] Flow response body:", body);
-                if (!body) { return null; }
-                try { return JSON.parse(body); } catch (e) { return null; }
+                console.log("[ToastNotification] Poll #" + (attempt + 1) +
+                            " — status=" + (status || "(empty)"));
+
+                if (status === "success" || status === "error") {
+                    var msg = (message && message.trim())
+                        ? message
+                        : (status === "success"
+                            ? "Record saved and processed successfully."
+                            : "An error occurred while processing the record.");
+
+                    showToast(msg, status);
+                    _clearStatusFields(entityName, recordId);
+                } else {
+                    // Not ready yet — wait and try again
+                    setTimeout(function () {
+                        _poll(entityName, recordId, attempt + 1);
+                    }, POLL_INTERVAL);
+                }
+            })
+            .catch(function (err) {
+                console.error("[ToastNotification] Polling error:", err);
+                showToast("Could not read record status. Please check the flow.", "error");
             });
-        })
-        .then(function (data) {
-            var msg = (data && data.message)
-                ? data.message
-                : "Record saved and processed successfully.";
-            showToast(msg, "success");
-        })
-        .catch(function (err) {
-            console.error("[ToastNotification] Flow call failed:", err);
-            var msg = "An error occurred while processing the record. " +
-                      (err && err.message ? "(" + err.message + ")" : "");
-            showToast(msg, "error");
-        });
     }
 
     // ---- OnSave event handler ----------------------------------------------
 
     /**
      * onSave — wire this to the form's OnSave event.
-     *
-     * The handler intentionally does NOT block the save.  The flow is called
-     * after a short delay so the record is fully committed in Dataverse before
-     * the flow reads it.
+     * Register with "Pass execution context as first parameter" checked.
      *
      * @param {Xrm.Events.SaveEventContext} executionContext
      */
@@ -243,8 +258,7 @@ var ToastNotification = (function () {
         var eventArgs   = executionContext.getEventArgs();
         var formContext = executionContext.getFormContext();
 
-        // Abort for special save modes where we don't want to trigger the flow:
-        // 5  = AutoSave, 58 = MainFormDialogSave — keep only manual saves
+        // Skip AutoSave (5) and dialog saves (58) — only respond to manual saves
         var saveMode = eventArgs.getSaveMode();
         console.log("[ToastNotification] saveMode=" + saveMode);
         var SKIP_MODES = { 5: true, 58: true };
@@ -253,25 +267,24 @@ var ToastNotification = (function () {
             return;
         }
 
-        // Skip new (unsaved) records — they have no stable GUID yet
+        // Skip brand-new records — no stable ID until after first save
         var rawId = formContext.data.entity.getId();
         if (!rawId || rawId === "") {
             console.log("[ToastNotification] Skipping — new unsaved record (no ID yet).");
             return;
         }
 
-        // Normalise the GUID (strip surrounding braces if present)
         var recordId   = rawId.replace(/[{}]/g, "");
         var entityName = formContext.data.entity.getEntityName();
 
-        console.log("[ToastNotification] Scheduling flow call in 500 ms. " +
+        console.log("[ToastNotification] Will start polling for flow result. " +
                     "recordId=" + recordId + " entityName=" + entityName);
 
-        // Delay slightly so Dataverse finishes committing the record before
-        // the flow reads it.  500 ms is usually sufficient.
+        // Give Dataverse ~1 s to commit the row and give the flow time to
+        // start, then begin polling for the status field the flow will write.
         setTimeout(function () {
-            callFlow(recordId, entityName);
-        }, 500);
+            _poll(entityName, recordId, 0);
+        }, 1000);
     }
 
     // ---- Expose public surface ---------------------------------------------
