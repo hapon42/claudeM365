@@ -1,0 +1,167 @@
+{
+  "properties": {
+    "connectionReferences": {
+      "shared_commondataserviceforapps": {
+        "runtimeSource": "embedded",
+        "connection": {},
+        "api": {
+          "name": "shared_commondataserviceforapps"
+        }
+      }
+    },
+    "definition": {
+      "$schema": "https://schema.management.azure.com/providers/Microsoft.Logic/schemas/2016-06-01/workflowdefinition.json#",
+      "contentVersion": "1.0.0.0",
+      "parameters": {
+        "$connections": {
+          "defaultValue": {},
+          "type": "Object"
+        },
+        "$authentication": {
+          "defaultValue": {},
+          "type": "SecureObject"
+        }
+      },
+      "triggers": {
+        "manual": {
+          "type": "Request",
+          "kind": "Http",
+          "inputs": {
+            "schema": {
+              "type": "object",
+              "properties": {
+                "recordId": {
+                  "type": "string",
+                  "description": "GUID of the saved record (no braces)"
+                },
+                "entityName": {
+                  "type": "string",
+                  "description": "Logical name of the Dataverse table, e.g. account"
+                }
+              },
+              "required": ["recordId", "entityName"]
+            }
+          },
+          "metadata": {
+            "operationMetadataId": "http-trigger-on-save"
+          }
+        }
+      },
+      "actions": {
+        "Try_Process_Scope": {
+          "runAfter": {},
+          "type": "Scope",
+          "metadata": {
+            "operationMetadataId": "try-process-scope"
+          },
+          "actions": {
+            "Get_Saved_Record": {
+              "runAfter": {},
+              "metadata": {
+                "operationMetadataId": "get-saved-record"
+              },
+              "type": "OpenApiConnection",
+              "inputs": {
+                "host": {
+                  "apiId": "/providers/Microsoft.PowerApps/apis/shared_commondataserviceforapps",
+                  "connectionName": "shared_commondataserviceforapps",
+                  "operationId": "GetItem"
+                },
+                "parameters": {
+                  "entityName": "@{concat(triggerBody()?['entityName'], 's')}",
+                  "recordId": "@triggerBody()?['recordId']"
+                },
+                "authentication": "@parameters('$authentication')"
+              }
+            },
+            "Compose_Success_Message": {
+              "runAfter": {
+                "Get_Saved_Record": ["Succeeded"]
+              },
+              "metadata": {
+                "operationMetadataId": "compose-success-message"
+              },
+              "type": "Compose",
+              "inputs": {
+                "status": "success",
+                "message": "Record saved successfully."
+              }
+            }
+          }
+        },
+        "Catch_Error_Scope": {
+          "runAfter": {
+            "Try_Process_Scope": ["Failed", "TimedOut"]
+          },
+          "type": "Scope",
+          "metadata": {
+            "operationMetadataId": "catch-error-scope"
+          },
+          "actions": {
+            "Compose_Error_Message": {
+              "runAfter": {},
+              "metadata": {
+                "operationMetadataId": "compose-error-message"
+              },
+              "type": "Compose",
+              "inputs": {
+                "status": "error",
+                "message": "An error occurred while processing the record. Please contact your administrator."
+              }
+            }
+          }
+        },
+        "Check_Outcome": {
+          "runAfter": {
+            "Try_Process_Scope": ["Succeeded", "Failed", "TimedOut"],
+            "Catch_Error_Scope": ["Succeeded", "Skipped"]
+          },
+          "type": "If",
+          "metadata": {
+            "operationMetadataId": "check-outcome"
+          },
+          "expression": {
+            "equals": [
+              "@result('Try_Process_Scope')[0]['status']",
+              "Succeeded"
+            ]
+          },
+          "actions": {
+            "Return_Success_Response": {
+              "runAfter": {},
+              "metadata": {
+                "operationMetadataId": "return-success-response"
+              },
+              "type": "Response",
+              "inputs": {
+                "statusCode": 200,
+                "headers": {
+                  "Content-Type": "application/json"
+                },
+                "body": "@outputs('Compose_Success_Message')"
+              }
+            }
+          },
+          "else": {
+            "actions": {
+              "Return_Error_Response": {
+                "runAfter": {},
+                "metadata": {
+                  "operationMetadataId": "return-error-response"
+                },
+                "type": "Response",
+                "inputs": {
+                  "statusCode": 500,
+                  "headers": {
+                    "Content-Type": "application/json"
+                  },
+                  "body": "@outputs('Compose_Error_Message')"
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}
