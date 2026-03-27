@@ -177,9 +177,14 @@ var ToastNotification = (function () {
      */
     function callFlow(recordId, entityName) {
         if (!FLOW_TRIGGER_URL || FLOW_TRIGGER_URL.indexOf("YOUR_POWER_AUTOMATE") !== -1) {
-            console.warn("FormNotificationScript: FLOW_TRIGGER_URL is not configured.");
+            console.error("[ToastNotification] FLOW_TRIGGER_URL is not configured. " +
+                          "Open the web resource and replace the placeholder URL.");
+            showToast("Flow URL is not configured. Contact your administrator.", "error");
             return;
         }
+
+        console.log("[ToastNotification] Calling flow. recordId=" + recordId +
+                    " entityName=" + entityName);
 
         var payload = JSON.stringify({
             recordId   : recordId,
@@ -192,6 +197,7 @@ var ToastNotification = (function () {
             body    : payload
         })
         .then(function (response) {
+            console.log("[ToastNotification] Flow responded with HTTP " + response.status);
             // Power Automate HTTP triggers return 202 Accepted for async,
             // or 200 OK with a body when using Request/Response action.
             if (!response.ok) {
@@ -201,6 +207,7 @@ var ToastNotification = (function () {
             }
             // Try to parse JSON body for a custom message from the flow
             return response.text().then(function (body) {
+                console.log("[ToastNotification] Flow response body:", body);
                 if (!body) { return null; }
                 try { return JSON.parse(body); } catch (e) { return null; }
             });
@@ -212,10 +219,10 @@ var ToastNotification = (function () {
             showToast(msg, "success");
         })
         .catch(function (err) {
+            console.error("[ToastNotification] Flow call failed:", err);
             var msg = "An error occurred while processing the record. " +
                       (err && err.message ? "(" + err.message + ")" : "");
             showToast(msg, "error");
-            console.error("FormNotificationScript error:", err);
         });
     }
 
@@ -231,22 +238,34 @@ var ToastNotification = (function () {
      * @param {Xrm.Events.SaveEventContext} executionContext
      */
     function onSave(executionContext) {
+        console.log("[ToastNotification] onSave fired.");
+
         var eventArgs   = executionContext.getEventArgs();
         var formContext = executionContext.getFormContext();
 
         // Abort for special save modes where we don't want to trigger the flow:
         // 5  = AutoSave, 58 = MainFormDialogSave — keep only manual saves
         var saveMode = eventArgs.getSaveMode();
+        console.log("[ToastNotification] saveMode=" + saveMode);
         var SKIP_MODES = { 5: true, 58: true };
-        if (SKIP_MODES[saveMode]) { return; }
+        if (SKIP_MODES[saveMode]) {
+            console.log("[ToastNotification] Skipping — AutoSave or dialog save.");
+            return;
+        }
 
         // Skip new (unsaved) records — they have no stable GUID yet
         var rawId = formContext.data.entity.getId();
-        if (!rawId || rawId === "") { return; }
+        if (!rawId || rawId === "") {
+            console.log("[ToastNotification] Skipping — new unsaved record (no ID yet).");
+            return;
+        }
 
         // Normalise the GUID (strip surrounding braces if present)
         var recordId   = rawId.replace(/[{}]/g, "");
         var entityName = formContext.data.entity.getEntityName();
+
+        console.log("[ToastNotification] Scheduling flow call in 500 ms. " +
+                    "recordId=" + recordId + " entityName=" + entityName);
 
         // Delay slightly so Dataverse finishes committing the record before
         // the flow reads it.  500 ms is usually sufficient.
